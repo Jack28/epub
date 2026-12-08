@@ -535,9 +535,16 @@ NAVPOINT;
 		    echo "$meta\n";
 
 		    if(class_exists('ZipArchive')) {
-		        epub_pack_with_ziparchive($meta);
+		        $packed = epub_pack_with_ziparchive($meta);
+		    } elseif(class_exists('ZipLib')) {
+		        $packed = epub_pack_ZipLib($meta);
 		    } else {
-		        epub_pack_ZipLib($meta);
+		        echo "No ZIP library available for EPUB packaging (ZipArchive or ZipLib required).\n";
+		        return false;
+		    }
+		    if(!$packed) {
+		        echo "EPUB packaging failed.\n";
+		        return false;
 		    }
 
             $plugin = plugin_load('syntax','epub');
@@ -571,8 +578,18 @@ function epub_pack_with_ziparchive($meta) {
 			    $res = $zip->open($epub_file, ZipArchive::CREATE | ZipArchive::OVERWRITE);
 			    if ($res !== true) {
 			        echo "ziparchive failed to create: $epub_file (code=$res)\n";
-			        epub_pack_ZipLib($meta);
-			        return;
+			        return epub_pack_ZipLib($meta);
+			    }
+
+			    if (!$zip->addFromString('mimetype', 'application/epub+zip')) {
+			        echo "ziparchive failed to add the EPUB mimetype entry\n";
+			        $zip->close();
+			        return false;
+			    }
+			    if (!$zip->setCompressionIndex(0, ZipArchive::CM_STORE)) {
+			        echo "ziparchive failed to store the EPUB mimetype entry without compression\n";
+			        $zip->close();
+			        return false;
 			    }
 
 			    $base = realpath($meta);
@@ -594,13 +611,25 @@ function epub_pack_with_ziparchive($meta) {
 			        if (!$file->isFile()) {
 			            continue;
 			        }
-			        $zip->addFile($path, $relative);
+			        if (!$zip->addFile($path, $relative)) {
+			            echo "ziparchive failed to add file: $relative\n";
+			            $zip->close();
+			            return false;
+			        }
 			    }
 
-			    $zip->close();
+			    if (!$zip->close()) {
+			        echo "ziparchive failed to finalize: $epub_file\n";
+			        return false;
+			    }
+			    return true;
 		}
 
         function epub_pack_ZipLib($meta) {
+			    if(!class_exists('ZipLib')) {
+			        echo "ZipLib not available; cannot package EPUB.\n";
+			        return false;
+			    }
 			    $meta = rtrim($meta, '/\\');
 			    chdir($meta);
 			    echo rawurlencode("Using Dokuwiki's ZipLib Class\n");
@@ -611,8 +640,12 @@ function epub_pack_with_ziparchive($meta) {
                 $z->Compress('OEBPS','./');
                 $z->Compress('META-INF','./');
                 $result = $z->get_file();
-                file_put_contents($epub_file,$result);        
-        }
+                if(file_put_contents($epub_file,$result) === false) {
+                    echo "ZipLib failed to write: $epub_file\n";
+                    return false;
+                }
+			    return true;
+		}
         
 		function epub_is_installed_plugin($which) {
 		    static $installed_plugins;
